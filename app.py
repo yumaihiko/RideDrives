@@ -1,0 +1,387 @@
+import re
+import sys
+import threading
+
+from PySide6.QtCore import QLockFile, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from engine import HOME, ROOT, WIN, Mount, create, remotes
+
+STYLE = """
+QWidget {background:#f4f7fb;color:#112341;font-size:15px}
+QLabel {background:transparent}
+#title {font-size:27px;font-weight:700}
+#side {background:#030532;border-radius:18px}
+#side QLabel {color:white}
+#side #mint {color:#38f3cc;font-weight:700}
+QPushButton,QLineEdit,QComboBox {background:white;border:1px solid #d9e2ed;border-radius:9px;padding:10px}
+QPushButton {font-weight:600}
+QComboBox::drop-down {border:0;width:24px}
+QPushButton:hover {background:#e0edff}
+#primary {background:#0d4660;color:white;padding:14px}
+#primary:hover {background:#126b79}
+QPushButton:disabled,QComboBox:disabled,QLineEdit:disabled {color:#8594a9;background:#e9eff6}
+#status {background:#d8f7ef;color:#07574b;border-radius:10px;padding:14px}
+"""
+
+
+def button(text, fn, primary=False):
+    b = QPushButton(text)
+    b.clicked.connect(fn)
+    if primary:
+        b.setObjectName("primary")
+    return b
+
+
+def label(text, name=""):
+    w = QLabel(text)
+    w.setObjectName(name)
+    w.setWordWrap(True)
+    return w
+
+
+def edit(hint):
+    w = QLineEdit()
+    w.setPlaceholderText(hint)
+    return w
+
+
+class Account(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("新增連線")
+        self.setMinimumWidth(440)
+        f = QFormLayout(self)
+        f.setContentsMargins(26, 26, 26, 26)
+        self.kind = QComboBox()
+        self.kind.addItems(["Google Drive", "SFTP", "OneDrive", "Dropbox"])
+        f.addRow("服務", self.kind)
+        self.name = edit("例如 Studio 或 Work-01")
+        f.addRow("連線名稱", self.name)
+        self.host, self.port, self.user, self.password = map(
+            edit, ["server.example.com", "22", "SSH 使用者", "留空使用 SSH Agent"]
+        )
+        self.password.setEchoMode(QLineEdit.Password)
+        for title, w in zip(
+            ["主機", "連接埠", "帳戶", "密碼"],
+            [self.host, self.port, self.user, self.password],
+        ):
+            f.addRow(title, w)
+        tip = label("")
+        f.addRow(tip)
+
+        def change(i):
+            for j in range(2, 6):
+                f.setRowVisible(j, i == 1)
+            tip.setText(
+                "請先用 ssh 核對主機指紋。密碼以可還原格式保存在本機，建議使用 SSH Agent。"
+                if i == 1
+                else "繼續後請在瀏覽器登入並授權。授權資料只儲存在這部電腦。"
+            )
+            self.adjustSize()
+
+        self.kind.currentIndexChanged.connect(change)
+        f.addRow(button("繼續", self.validate, True))
+        change(0)
+
+    def validate(self):
+        name = self.name.text().strip()
+        port = self.port.text() or "22"
+        if not re.fullmatch("[A-Za-z][A-Za-z0-9_-]{1,30}", name) or name.lower() in [
+            s.lower() for s in self.parent().names
+        ]:
+            return QMessageBox.warning(
+                self,
+                "名稱無效",
+                "請用 2 至 31 個英文字母、數字、- 或 _，以字母開頭且不可重複。",
+            )
+        if self.kind.currentIndex() == 1 and not (
+            self.host.text().strip()
+            and self.user.text().strip()
+            and re.fullmatch("[0-9]{1,5}", port)
+            and 0 < int(port) < 65536
+        ):
+            return QMessageBox.warning(
+                self, "資料不完整", "請填寫主機、帳戶和有效連接埠。"
+            )
+        self.values = (
+            name,
+            ["drive", "sftp", "onedrive", "dropbox"][self.kind.currentIndex()],
+            self.host.text().strip(),
+            self.user.text().strip(),
+            port,
+            self.password.text(),
+        )
+        self.accept()
+
+
+class Window(QWidget):
+    done = Signal(object, object)
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("RideDrive")
+        self.resize(825, 550)
+        self.setWindowIcon(QIcon(str(ROOT / "RideDrive.png")))
+        self.settings = QSettings("RideDrive", "RideDrive")
+        self.active = {}
+        self.busy = False
+        self.names = []
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        side = QFrame()
+        side.setObjectName("side")
+        side.setFixedWidth(268)
+        left = QVBoxLayout(side)
+        left.setContentsMargins(22, 28, 22, 28)
+        left.addWidget(label("RideDrive", "title"))
+        left.addWidget(label("騎上硬碟，隨處開發。", "mint"))
+        left.addStretch()
+        logo = QLabel()
+        logo.setPixmap(
+            QPixmap(str(ROOT / "RideDrive.png")).scaledToWidth(
+                224, Qt.SmoothTransformation
+            )
+        )
+        left.addWidget(logo)
+        left.addStretch()
+        self.count = label("", "mint")
+        left.addWidget(self.count)
+        driver, url = (
+            ("WinFsp", "https://winfsp.dev/rel/")
+            if WIN
+            else ("macFUSE", "https://macfuse.github.io/")
+        )
+        left.addWidget(label("首次使用請先安裝 " + driver))
+        left.addWidget(
+            button("前往下載 ↗", lambda: QDesktopServices.openUrl(QUrl(url)))
+        )
+        layout.addWidget(side)
+        right = QVBoxLayout()
+        right.setContentsMargins(24, 18, 24, 18)
+        right.setSpacing(12)
+        layout.addLayout(right, 1)
+        right.addWidget(label("我的磁碟", "title"))
+        row = QHBoxLayout()
+        self.box = QComboBox()
+        self.box.setPlaceholderText("新增第一個雲端連線")
+        self.plus = button("＋ 新增連線", self.add)
+        row.addWidget(self.box, 1)
+        row.addWidget(self.plus)
+        right.addLayout(row)
+        right.addWidget(label("遠端資料夾"))
+        self.path = edit("留空掛載預設目錄，或輸入 projects/app")
+        right.addWidget(self.path)
+        self.mode = QComboBox()
+        self.mode.addItems(
+            ["開發加速  ·  目錄快取 10 分鐘", "多人協作  ·  目錄快取 15 秒"]
+        )
+        self.access = QComboBox()
+        self.access.addItems(["讀寫", "唯讀"])
+        row = QHBoxLayout()
+        row.addWidget(self.mode, 1)
+        row.addWidget(self.access)
+        right.addLayout(row)
+        right.addWidget(
+            label("常用檔案會保留在本機。其他人修改後，可按「重新整理」更新目錄。")
+        )
+        right.addStretch()
+        self.status = label("", "status")
+        right.addWidget(self.status)
+        self.mount = button("掛載磁碟", self.toggle, True)
+        right.addWidget(self.mount)
+        row = QHBoxLayout()
+        self.open = button("開啟資料夾", self.browse)
+        self.refresh = button("重新整理", self.forget)
+        row.addWidget(self.open)
+        row.addWidget(self.refresh)
+        right.addLayout(row)
+        self.box.currentTextChanged.connect(self.select)
+        self.done.connect(self.finish)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(3000)
+        self.reload(self.settings.value("last", ""))
+
+    def reload(self, name):
+        self.names = remotes()
+        self.box.clear()
+        self.box.addItems(self.names)
+        if self.names:
+            self.box.setCurrentText(name if name in self.names else self.names[0])
+        self.select()
+
+    def select(self):
+        n = self.box.currentText()
+        self.path.setText(self.settings.value(n + "/path", "") if n else "")
+        for key, w in [("mode", self.mode), ("access", self.access)]:
+            w.setCurrentIndex(int(self.settings.value(n + "/" + key, 0)) if n else 0)
+        self.status.setText(
+            "尚未掛載" if n else "先新增 Google Drive、SFTP、OneDrive 或 Dropbox。"
+        )
+        self.update_controls()
+        if n in self.active:
+            self.poll()
+
+    def update_controls(self):
+        n = self.box.currentText()
+        mounted = n in self.active
+        self.count.setText(f"●   {len(self.active)} 個磁碟已掛載")
+        for w in [self.path, self.mode, self.access]:
+            w.setEnabled(bool(n) and not mounted)
+        self.mount.setEnabled(bool(n))
+        self.mount.setText("卸載磁碟" if mounted else "掛載磁碟")
+        self.open.setEnabled(mounted)
+        self.refresh.setEnabled(mounted)
+
+    def task(self, fn, success, msg=""):
+        if self.busy:
+            if msg:
+                QMessageBox.information(self, "RideDrive", "正在更新狀態，請稍後重試。")
+            return
+        self.busy = True
+        self.callback = success
+        if msg:
+            self.setEnabled(False)
+            self.status.setText(msg)
+
+        def worker():
+            try:
+                self.done.emit(fn(), None)
+            except Exception as e:
+                self.done.emit(None, e)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def finish(self, result, error):
+        quiet = self.isEnabled()
+        self.setEnabled(True)
+        self.busy = False
+        if error:
+            self.status.setText("請檢查連線及快取" if quiet else "操作失敗")
+            if not quiet:
+                QMessageBox.warning(self, "RideDrive", str(error)[-650:])
+        else:
+            self.callback(result)
+        self.update_controls()
+
+    def add(self):
+        dlg = Account(self)
+        if dlg.exec():
+            args = dlg.values
+            self.task(
+                lambda: create(*args),
+                lambda _: self.reload(args[0]),
+                "正在新增連線，雲端服務請在瀏覽器完成授權…",
+            )
+
+    def toggle(self):
+        n = self.box.currentText()
+        if n in self.active:
+            if (
+                QMessageBox.question(
+                    self, "卸載", "請先儲存並關閉磁碟內的檔案。現在卸載？"
+                )
+                != QMessageBox.Yes
+            ):
+                return
+
+            def stopped(_):
+                self.active.pop(n)
+                self.select()
+
+            self.task(self.active[n].stop, stopped, "檢查上傳狀態…")
+            return
+        self.settings.setValue("last", n)
+        for key, v in [
+            ("path", self.path.text()),
+            ("mode", self.mode.currentIndex()),
+            ("access", self.access.currentIndex()),
+        ]:
+            self.settings.setValue(n + "/" + key, v)
+        try:
+            m = Mount(
+                n,
+                self.path.text(),
+                self.mode.currentIndex() == 0,
+                self.access.currentIndex() == 1,
+            )
+        except Exception as e:
+            return QMessageBox.warning(self, "RideDrive", str(e))
+
+        def started(_):
+            self.active[n] = m
+            self.status.setText("已掛載  ·  " + m.target)
+
+        self.task(m.start, started, "正在連接並掛載…")
+
+    def poll(self):
+        n = self.box.currentText()
+        if self.busy or n not in self.active:
+            return
+        m = self.active[n]
+        if m.proc.poll() != None:
+            self.active.pop(n)
+            self.update_controls()
+            self.status.setText("連線已中斷，請重新掛載原路徑以恢復上傳。")
+            return
+
+        def show(val):
+            if self.box.currentText() == n:
+                self.status.setText(
+                    f"{m.target}  ·  快取 {val[1]:.1f} MB  ·  待上傳 {val[0]}"
+                )
+
+        self.task(m.stats, show)
+
+    def browse(self):
+        path = self.active[self.box.currentText()].target
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path + ("/" if WIN else "")))
+
+    def forget(self):
+        m = self.active[self.box.currentText()]
+        self.task(
+            lambda: m.call("vfs/forget"),
+            lambda _: self.status.setText("目錄已刷新，請重新開啟資料夾。"),
+            "刷新中…",
+        )
+
+    def closeEvent(self, event):
+        if self.active or self.busy:
+            event.ignore()
+            QMessageBox.information(
+                self, "RideDrive", "請等待操作完成並逐一卸載磁碟，才可退出。"
+            )
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    if "--self-test" in sys.argv:
+        from engine import run
+
+        run("version")
+        assert not QPixmap(str(ROOT / "RideDrive.png")).isNull()
+        sys.exit(0)
+    lock = QLockFile(str(HOME / "app.lock"))
+    if not lock.tryLock():
+        QMessageBox.information(None, "RideDrive", "程式已在執行。")
+        sys.exit()
+    window = Window()
+    window.show()
+    sys.exit(app.exec())

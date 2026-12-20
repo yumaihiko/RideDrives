@@ -1,0 +1,8 @@
+rclone
+rclone.exe
+*.spec
+build/
+dist/
+__pycache__/
+*.conf
+*.log

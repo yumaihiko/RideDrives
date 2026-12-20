@@ -1,0 +1,36 @@
+# RideDrive
+
+把 Google Drive、SFTP、OneDrive 和 Dropbox 掛載為 Windows 磁碟或 Mac 資料夾。繁體中文桌面程式，使用 rclone 1.70.3 與 PySide6。此版本供測試，請先使用非重要資料或唯讀模式。
+
+![RideDrive 主畫面](screen.png)
+
+## 開始使用
+
+1. Windows x64 安裝 [WinFsp](https://winfsp.dev/rel/)，執行 RideDrive.exe。Mac 安裝 [macFUSE](https://macfuse.github.io/)，依官方指示完成系統授權，開啟對應處理器的 DMG，把 RideDrive 拖入 Applications。測試版未使用開發者憑證簽署或 Apple 公證，系統可能會阻擋。請只使用可信來源。
+2. 按「新增連線」，為每個帳戶取英文名稱。雲端服務會開啟瀏覽器授權。OneDrive 使用 rclone 預設磁碟，企業租戶可能需要額外設定。
+3. SFTP 先在終端機執行 `ssh -p 22 user@host`，按實際資料替換。向管理員核對指紋後才接受並退出，以建立 known_hosts。然後在程式填入主機、連接埠及使用者。留空密碼使用已載入金鑰的 SSH Agent。
+4. 填入專案相對路徑如 `projects/web`，或留空使用預設目錄。按「掛載磁碟」再「開啟資料夾」。Windows 優先用 R 槽，Mac 使用 ~/RideDrive/連線名稱。可切換連線掛載多個帳戶。
+5. 儲存並關閉檔案，等待上傳數字歸零後再卸載。程式檢查等待中、傳輸中和錯誤狀態，無法阻止其他程式在最後一刻寫入。意外關機後請用相同帳戶和路徑重新掛載，確認雲端檔案後才清理快取。
+
+## 開發與效能
+
+- 預設目錄快取 10 分鐘，多人協作為 15 秒。外部修改可能延遲，按「重新整理」清除目錄快取後重開資料夾。避免兩邊同改一份檔案。
+- 內容按需快取，預讀 4 MiB，快取目標上限每個掛載 10 GiB、48 小時。使用中或待上傳檔案可能超過限制。關檔後約 2 秒開始回寫，完成前本機存檔不代表已同步。
+- 雲端首次讀取仍受網絡、服務配額及小檔案數量影響。建議只掛載專案子目錄，將依賴、建置輸出、資料庫與頻繁寫入的 Git 工作目錄留在本機。這不是備份或完整 POSIX 檔案系統。
+- 家目錄 .ridedrive 內含帳戶、快取和日誌。SFTP 密碼僅混淆，權杖與快取沒有額外加密。建議使用 SSH Agent 和系統磁碟加密。請勿分享該資料夾。移除連線前先卸載並退出，於服務端撤銷授權。
+- 測試以本機 HTTP 來源量度重複 GET 次數，沒有量度真實雲端延遲或與 RaiDrive 比較。
+
+## 打包
+
+推送 main、v 開頭標籤或手動執行 GitHub Actions 的 Package RideDrive。成功後到該次執行的 Artifacts 下載 windows-latest、macos-15（Apple Silicon）或 macos-15-intel。Windows 是獨立執行檔。驅動需另外安裝。
+
+本機可在對應平台使用 Python 3.12 和 curl，於專案根目錄執行以下指令。macOS 可使用 python3。
+
+```sh
+python -m pip install -r requirements.txt
+python build.py
+```
+
+建置會下載並核對 rclone SHA-256，執行快取與離線 UI 測試，再用 PyInstaller 打包，確認程式能載入圖示及執行內附引擎。產物位於 dist。Linux 僅跑測試。以上測試不包含實際系統掛載、OAuth 或 SFTP 認證。
+
+rclone 採 MIT 授權，見 RCLONE-LICENSE.txt。[Qt for Python](https://www.qt.io/qt-for-python) 使用開源版，見 [Qt 授權及原始碼](https://code.qt.io/cgit/pyside/pyside-setup.git/)。
