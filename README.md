@@ -1,6 +1,6 @@
 # RideDrive
 
-把 Google Drive、SFTP、FTP、FTPS、OneDrive 和 Dropbox 掛載為 Windows 磁碟或 Mac 資料夾。繁體中文桌面程式，使用 rclone 1.70.3 與 PySide6。此版本供測試，請先使用非重要資料或唯讀模式。
+RideDrive 是一款免費使用的繁體中文桌面程式，可將 Google Drive、OneDrive、Dropbox、SFTP、FTP 和 FTPS 掛載為 Windows 磁碟或 Mac 資料夾。
 
 ![RideDrive 主畫面](screen.png)
 
@@ -10,7 +10,7 @@
 
 - **Windows x64** 請雙擊 RideDrive.msi。安裝後會開啟 RideDrive，亦可從開始功能表啟動。首次使用按確認，程式會自動下載 [WinFsp](https://github.com/winfsp/winfsp) 2.2.26323，核對 SHA-256 並啟動安裝。需要網絡及管理員批准。RideDrive.exe 可單獨使用，也會檢查驅動。
 - **Mac** 請開啟對應 Apple Silicon 或 Intel 的 DMG，將 RideDrive 拖進 Applications 後啟動。首次使用按確認會開啟內附的 [macFUSE](https://macfuse.github.io/) 5.5.0 安裝精靈，不用另行下載。按指示安裝並關閉精靈。macOS 可能要求在「隱私權與安全性」批准系統軟件及重新啟動。部分 Apple Silicon 機型需要額外系統安全設定，請先了解風險。
-- 已偵測到驅動時會跳過安裝。若取消，可在主畫面左下角重試。移除 RideDrive 不會移除共用驅動。測試版未使用開發者憑證簽署或 Apple 公證，系統可能會阻擋。僅供個人非商業測試，詳見 MACFUSE-LICENSE.txt。
+- 已偵測到驅動時會跳過安裝。若取消，可在主畫面左下角重試。移除 RideDrive 不會移除共用驅動。macFUSE 授權條款請參閱 [MACFUSE-LICENSE.txt](MACFUSE-LICENSE.txt)。
 - WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
 
 ### 掛載步驟

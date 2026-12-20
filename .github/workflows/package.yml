@@ -56,7 +56,7 @@ jobs:
           tag="v0.2.$GITHUB_RUN_NUMBER"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
           gh release create "$tag" "${assets[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" \
-            --title "RideDrive $tag" --notes "Windows x64 請選 MSI 或單檔 EXE。Mac 請選 Apple Silicon (arm64) 或 Intel (amd64) 的 DMG。首次啟動會協助安裝磁碟驅動。個人測試版，未經開發者簽署或 Apple 公證。詳情請參閱 README。"
+            --title "RideDrive $tag" --notes "RideDrive 免費使用。Windows x64 請選 MSI 或單檔 EXE。Mac 請選 Apple Silicon (arm64) 或 Intel (amd64) 的 DMG。首次啟動會協助安裝磁碟驅動。詳情請參閱 README。"
   cleanup:
     if: always()
     needs: [package, release]
