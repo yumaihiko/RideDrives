@@ -16,6 +16,9 @@ with patch("app.remotes", return_value=[]):
     assert not d.host.isHidden()
     d.kind.setCurrentIndex(0)
     assert d.host.isHidden()
+    for index, port in [(4, "21"), (5, "990"), (6, "21"), (1, "22")]:
+        d.kind.setCurrentIndex(index)
+        assert not d.host.isHidden() and d.port.placeholderText() == port
 with patch("app.remotes", return_value=["Project"]):
     w.reload("Project")
     assert w.mount.isEnabled()

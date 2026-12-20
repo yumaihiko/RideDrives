@@ -40,7 +40,22 @@ def remotes():
 
 def create(name, provider, host, user, port, password):
     opts = []
-    if provider == "sftp":
+    if provider in ("ftp", "explicit_tls", "tls"):
+        opts = [
+            "host",
+            host,
+            "user",
+            user,
+            "port",
+            port,
+            "pass",
+            run("obscure", "-", data=password),
+            "--no-obscure",
+        ]
+        if provider != "ftp":
+            opts.extend([provider, "true"])
+        provider = "ftp"
+    elif provider == "sftp":
         known = Path.home() / ".ssh" / "known_hosts"
         if not known.exists():
             raise ValueError("請先在終端機用 ssh 登入伺服器並核對主機指紋。")

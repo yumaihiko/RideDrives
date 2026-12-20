@@ -69,7 +69,17 @@ class Account(QDialog):
         f = QFormLayout(self)
         f.setContentsMargins(26, 26, 26, 26)
         self.kind = QComboBox()
-        self.kind.addItems(["Google Drive", "SFTP", "OneDrive", "Dropbox"])
+        self.kind.addItems(
+            [
+                "Google Drive",
+                "SFTP",
+                "OneDrive",
+                "Dropbox",
+                "FTPS（顯式 TLS）",
+                "FTPS（隱式 TLS）",
+                "FTP（未加密）",
+            ]
+        )
         f.addRow("服務", self.kind)
         self.name = edit("例如 Studio 或 Work-01")
         f.addRow("連線名稱", self.name)
@@ -87,10 +97,21 @@ class Account(QDialog):
 
         def change(i):
             for j in range(2, 6):
-                f.setRowVisible(j, i == 1)
+                f.setRowVisible(j, i == 1 or i >= 4)
+            self.password.clear()
+            self.port.clear()
+            self.port.setPlaceholderText("22" if i == 1 else "990" if i == 5 else "21")
+            self.user.setPlaceholderText("SSH 使用者" if i == 1 else "FTP 使用者")
+            self.password.setPlaceholderText(
+                "留空使用 SSH Agent" if i == 1 else "FTP 密碼"
+            )
             tip.setText(
                 "請先用 ssh 核對主機指紋。密碼以可還原格式保存在本機，建議使用 SSH Agent。"
                 if i == 1
+                else "FTP 會以明文傳送帳戶、密碼及檔案。建議使用 FTPS。"
+                if i == 6
+                else "FTPS 會驗證伺服器憑證。密碼以可還原格式儲存在本機。"
+                if i >= 4
                 else "繼續後請在瀏覽器登入並授權。授權資料只儲存在這部電腦。"
             )
             self.adjustSize()
@@ -101,7 +122,7 @@ class Account(QDialog):
 
     def validate(self):
         name = self.name.text().strip()
-        port = self.port.text() or "22"
+        port = self.port.text() or self.port.placeholderText()
         if not re.fullmatch("[A-Za-z][A-Za-z0-9_-]{1,30}", name) or name.lower() in [
             s.lower() for s in self.parent().names
         ]:
@@ -110,7 +131,7 @@ class Account(QDialog):
                 "名稱無效",
                 "請用 2 至 31 個英文字母、數字、- 或 _，以字母開頭且不可重複。",
             )
-        if self.kind.currentIndex() == 1 and not (
+        if self.kind.currentIndex() in (1, 4, 5, 6) and not (
             self.host.text().strip()
             and self.user.text().strip()
             and re.fullmatch("[0-9]{1,5}", port)
@@ -119,9 +140,25 @@ class Account(QDialog):
             return QMessageBox.warning(
                 self, "資料不完整", "請填寫主機、帳戶和有效連接埠。"
             )
+        if self.kind.currentIndex() >= 4 and not self.password.text():
+            return QMessageBox.warning(self, "資料不完整", "請輸入 FTP 密碼。")
+        if (
+            self.kind.currentIndex() == 6
+            and QMessageBox.warning(
+                self,
+                "未加密的 FTP",
+                "密碼與資料將以明文傳送，仍要繼續嗎？",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
         self.values = (
             name,
-            ["drive", "sftp", "onedrive", "dropbox"][self.kind.currentIndex()],
+            ["drive", "sftp", "onedrive", "dropbox", "explicit_tls", "tls", "ftp"][
+                self.kind.currentIndex()
+            ],
             self.host.text().strip(),
             self.user.text().strip(),
             port,
@@ -232,7 +269,7 @@ class Window(QWidget):
         for key, w in [("mode", self.mode), ("access", self.access)]:
             w.setCurrentIndex(int(self.settings.value(n + "/" + key, 0)) if n else 0)
         self.status.setText(
-            "尚未掛載" if n else "先新增 Google Drive、SFTP、OneDrive 或 Dropbox。"
+            "尚未掛載" if n else "按「新增連線」選擇雲端服務、SFTP 或 FTP。"
         )
         self.update_controls()
         if n in self.active:

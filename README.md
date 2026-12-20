@@ -1,6 +1,6 @@
 # RideDrive
 
-把 Google Drive、SFTP、OneDrive 和 Dropbox 掛載為 Windows 磁碟或 Mac 資料夾。繁體中文桌面程式，使用 rclone 1.70.3 與 PySide6。此版本供測試，請先使用非重要資料或唯讀模式。
+把 Google Drive、SFTP、FTP、FTPS、OneDrive 和 Dropbox 掛載為 Windows 磁碟或 Mac 資料夾。繁體中文桌面程式，使用 rclone 1.70.3 與 PySide6。此版本供測試，請先使用非重要資料或唯讀模式。
 
 ![RideDrive 主畫面](screen.png)
 
@@ -9,6 +9,7 @@
 1. Windows x64 安裝 [WinFsp](https://winfsp.dev/rel/)，執行 RideDrive.exe。Mac 安裝 [macFUSE](https://macfuse.github.io/)，依官方指示完成系統授權，開啟對應處理器的 DMG，把 RideDrive 拖入 Applications。測試版未使用開發者憑證簽署或 Apple 公證，系統可能會阻擋。請只使用可信來源。
 2. 按「新增連線」，為每個帳戶取英文名稱。雲端服務會開啟瀏覽器授權。OneDrive 使用 rclone 預設磁碟，企業租戶可能需要額外設定。
 3. SFTP 先在終端機執行 `ssh -p 22 user@host`，按實際資料替換。向管理員核對指紋後才接受並退出，以建立 known_hosts。然後在程式填入主機、連接埠及使用者。留空密碼使用已載入金鑰的 SSH Agent。
+   FTP 預設使用 21 埠，會以明文傳送密碼與資料。建議選擇 FTPS 顯式 TLS（21）或隱式 TLS（990）。
 4. 填入專案相對路徑如 `projects/web`，或留空使用預設目錄。按「掛載磁碟」再「開啟資料夾」。Windows 優先用 R 槽，Mac 使用 ~/RideDrive/連線名稱。可切換連線掛載多個帳戶。
 5. 儲存並關閉檔案，等待上傳數字歸零後再卸載。程式檢查等待中、傳輸中和錯誤狀態，無法阻止其他程式在最後一刻寫入。意外關機後請用相同帳戶和路徑重新掛載，確認雲端檔案後才清理快取。
 
