@@ -1,12 +1,13 @@
 import base64
+import http.client
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -35,7 +36,20 @@ def run(*args, data="", timeout=30):
 
 
 def remotes():
-    return [s.removesuffix(":") for s in run("listremotes").splitlines()]
+    # Our private rclone file has one INI section per account. Never cache secrets.
+    try:
+        with Path(BASE[-1]).open(encoding="utf-8-sig") as config:
+            return [
+                match[1]
+                for line in config
+                if (
+                    match := re.fullmatch(
+                        r"\[([A-Za-z][A-Za-z0-9_-]{1,30})\]", line.strip()
+                    )
+                )
+            ]
+    except FileNotFoundError:
+        return []
 
 
 def create(name, provider, host, user, port, password):
@@ -93,7 +107,7 @@ def options(fast):
         "--vfs-write-back",
         "2s",
         "--buffer-size",
-        "4M",
+        "512K",
         "--vfs-read-ahead",
         "4M",
         "--vfs-read-chunk-size",
@@ -107,13 +121,17 @@ class Mount:
     def __init__(self, name, path, fast, readonly):
         self.name = name
         self.source = name + ":" + path
+        if WIN:
+            # Avoid probing sleeping disks and disconnected network shares.
+            import ctypes
+
+            mask = ctypes.windll.kernel32.GetLogicalDrives()
+            if not mask:
+                raise OSError("無法取得可用磁碟")
+            drives = {chr(65 + i) for i in range(26) if mask & (1 << i)}
         self.target = (
             next(
-                (
-                    c + ":"
-                    for c in "RSTUVWXYZQPONMLKJIHGFED"
-                    if not os.path.exists(c + ":\\")
-                ),
+                (c + ":" for c in "RSTUVWXYZQPONMLKJIHGFED" if c not in drives),
                 None,
             )
             if WIN
@@ -171,15 +189,22 @@ class Mount:
 
     def call(self, path):
         token = base64.b64encode(("ride:" + self.key).encode()).decode()
-        req = urllib.request.Request(
-            "http://" + self.addr + "/" + path,
-            b"{}",
-            {"Authorization": "Basic " + token, "Content-Type": "application/json"},
-        )
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
-            req, timeout=4
-        ) as res:
-            return json.load(res)
+        conn = http.client.HTTPConnection(self.addr, timeout=4)
+        try:
+            conn.request(
+                "POST",
+                "/" + path,
+                b"{}",
+                {"Authorization": "Basic " + token, "Content-Type": "application/json"},
+            )
+            response = conn.getresponse()
+            if response.status != 200:
+                raise OSError(f"磁碟控制服務回應 {response.status}")
+            return json.load(response)
+        except http.client.HTTPException as e:
+            raise OSError("磁碟控制服務連線失敗") from e
+        finally:
+            conn.close()
 
     def stats(self):
         d = self.call("vfs/stats")["diskCache"]

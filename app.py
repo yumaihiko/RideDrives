@@ -1,9 +1,16 @@
 import re
 import subprocess
 import sys
-import threading
 
-from PySide6.QtCore import QLockFile, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QLockFile,
+    QSettings,
+    QSignalBlocker,
+    QThreadPool,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -175,7 +182,7 @@ class Window(QWidget):
         super().__init__()
         self.setWindowTitle("RideDrive")
         self.resize(825, 550)
-        self.setWindowIcon(QIcon(str(ROOT / "RideDrive.png")))
+        self.setWindowIcon(QIcon(str(ROOT / "RideDrive.ico")))
         self.settings = QSettings("RideDrive", "RideDrive")
         self.active = {}
         self.busy = False
@@ -191,11 +198,7 @@ class Window(QWidget):
         left.addWidget(label("騎上硬碟，隨處開發。", "mint"))
         left.addStretch()
         logo = QLabel()
-        logo.setPixmap(
-            QPixmap(str(ROOT / "RideDrive.png")).scaledToWidth(
-                224, Qt.SmoothTransformation
-            )
-        )
+        logo.setPixmap(self.windowIcon().pixmap(224, 224))
         left.addWidget(logo)
         left.addStretch()
         self.count = label("", "mint")
@@ -251,7 +254,7 @@ class Window(QWidget):
         self.done.connect(self.finish)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
-        self.timer.start(3000)
+        self.timer.setInterval(3000)
         self.reload(self.settings.value("last", ""))
 
     def driver_state(self):
@@ -280,10 +283,12 @@ class Window(QWidget):
 
     def reload(self, name):
         self.names = remotes()
+        guard = QSignalBlocker(self.box)
         self.box.clear()
         self.box.addItems(self.names)
         if self.names:
             self.box.setCurrentText(name if name in self.names else self.names[0])
+        guard.unblock()
         self.select()
 
     def select(self):
@@ -301,6 +306,10 @@ class Window(QWidget):
     def update_controls(self):
         n = self.box.currentText()
         mounted = n in self.active
+        if not self.active:
+            self.timer.stop()
+        elif not self.timer.isActive():
+            self.timer.start()
         self.count.setText(f"●   {len(self.active)} 個磁碟已掛載")
         for w in [self.path, self.mode, self.access]:
             w.setEnabled(bool(n) and not mounted)
@@ -332,29 +341,34 @@ class Window(QWidget):
             ) as e:
                 self.done.emit(None, e)
 
-        threading.Thread(target=worker, daemon=True).start()
+        QThreadPool.globalInstance().start(worker)
 
     def finish(self, result, error):
         quiet = self.isEnabled()
         self.setEnabled(True)
         self.busy = False
+        callback, self.callback = self.callback, None
         if error:
             self.status.setText("請檢查連線及快取" if quiet else "操作失敗")
             if not quiet:
                 QMessageBox.warning(self, "RideDrive", str(error)[-650:])
         else:
-            self.callback(result)
-        self.update_controls()
+            callback(result)
+        if not quiet:
+            self.update_controls()
 
     def add(self):
         dlg = Account(self)
         if dlg.exec():
             args = dlg.values
+            del dlg.values
+            dlg.password.clear()
             self.task(
                 lambda: create(*args),
                 lambda _: self.reload(args[0]),
                 "正在新增連線，雲端服務請在瀏覽器完成授權…",
             )
+        dlg.deleteLater()
 
     def toggle(self):
         n = self.box.currentText()
@@ -398,14 +412,20 @@ class Window(QWidget):
 
     def poll(self):
         n = self.box.currentText()
-        if self.busy or n not in self.active:
+        if self.busy:
+            return
+        dead = [key for key, m in self.active.items() if m.proc.poll() is not None]
+        if dead:
+            for key in dead:
+                self.active.pop(key)
+            self.update_controls()
+            self.status.setText(
+                "、".join(dead) + " 連線中斷，請重新掛載原路徑以恢復上傳。"
+            )
+            return
+        if n not in self.active or self.isMinimized():
             return
         m = self.active[n]
-        if m.proc.poll() != None:
-            self.active.pop(n)
-            self.update_controls()
-            self.status.setText("連線已中斷，請重新掛載原路徑以恢復上傳。")
-            return
 
         def show(val):
             if self.box.currentText() == n:
@@ -443,7 +463,7 @@ if __name__ == "__main__":
         from engine import run
 
         run("version")
-        assert not QPixmap(str(ROOT / "RideDrive.png")).isNull()
+        assert not QPixmap(str(ROOT / "RideDrive.ico")).isNull()
         sys.exit(0)
     lock = QLockFile(str(HOME / "app.lock"))
     if not lock.tryLock():

@@ -71,7 +71,7 @@ if __name__ == "__main__":
             "--add-binary",
             exe + ":.",
             "--add-data",
-            "RideDrive.png:.",
+            "RideDrive.ico:.",
             "--add-data",
             "RCLONE-LICENSE.txt:.",
             *extra,

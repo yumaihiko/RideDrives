@@ -50,3 +50,11 @@ rclone 採 MIT 授權，見 RCLONE-LICENSE.txt。[Qt for Python](https://www.qt.
 三個平台全部打包成功後，[GitHub Releases](https://github.com/yumaihiko/RideDrives/releases/latest) 會自動提供 MSI、EXE、兩款 DMG 及 SHA256SUMS.txt。一般版本以 v0.2 加上 Actions 執行序號命名，推送 v 開頭的標籤則沿用標籤名稱。
 
 每次流程結束時只保留最近三次 Package RideDrive 執行紀錄。更早且已完成的紀錄、日誌與 Actions 暫存產物會被刪除。正在執行的工作會跳過，已發佈的 Release、附件和標籤則保留。
+
+## 效能與驗證
+
+檔案資料直接經由 Go 編寫的 rclone 與系統驅動傳輸。Python / Qt 管理連線與畫面，無需將每份檔案複製到 Python。開啟程式直接讀取連線名稱，無需額外啟動 rclone。無磁碟時停止輪詢，最小化時只檢查子程序。每個開啟檔案的記憶體讀取緩衝由 4 MiB 減至 512 KiB，磁碟仍保留 4 MiB 預讀，適合大量小檔案。大檔案吞吐量會受儲存裝置和網絡環境影響。
+
+Linux 測試機以 Qt offscreen 啟動七次，量度至首次處理畫面事件。啟動時間中位數由 246.5 ms 降至 162.5 ms，該時點介面常駐記憶體中位數由 71.3 MiB 降至 64.0 MiB。測試不包含 Windows EXE 解壓、已掛載的磁碟、網絡傳輸或作業系統快取。
+
+本機執行 `python test_cache.py` 可核對首次與重複讀取的 HTTP GET 次數，`python test_ui.py` 可檢查連線介面、背景任務、閒置計時器及卸載保護。使用測試伺服器驗證了 FTP 及 SFTP 的檔案上傳下載。實際雲端 OAuth、FTPS 握手、驅動安裝及掛載仍需在目標裝置驗證。
