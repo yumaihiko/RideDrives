@@ -6,7 +6,16 @@
 
 ## 開始使用
 
-1. Windows x64 安裝 [WinFsp](https://winfsp.dev/rel/)，執行 RideDrive.exe。Mac 安裝 [macFUSE](https://macfuse.github.io/)，依官方指示完成系統授權，開啟對應處理器的 DMG，把 RideDrive 拖入 Applications。測試版未使用開發者憑證簽署或 Apple 公證，系統可能會阻擋。請只使用可信來源。
+### 只需下載一份對應平台的安裝檔
+
+- **Windows x64** 請雙擊 RideDrive.msi。安裝後會開啟 RideDrive，亦可從開始功能表啟動。首次使用按確認，程式會自動下載 [WinFsp](https://github.com/winfsp/winfsp) 2.2.26323，核對 SHA-256 並啟動安裝。需要網絡及管理員批准。RideDrive.exe 可單獨使用，也會檢查驅動。
+- **Mac** 請開啟對應 Apple Silicon 或 Intel 的 DMG，將 RideDrive 拖進 Applications 後啟動。首次使用按確認會開啟內附的 [macFUSE](https://macfuse.github.io/) 5.5.0 安裝精靈，不用另行下載。按指示安裝並關閉精靈。macOS 可能要求在「隱私權與安全性」批准系統軟件及重新啟動。部分 Apple Silicon 機型需要額外系統安全設定，請先了解風險。
+- 已偵測到驅動時會跳過安裝。若取消，可在主畫面左下角重試。移除 RideDrive 不會移除共用驅動。測試版未使用開發者憑證簽署或 Apple 公證，系統可能會阻擋。僅供個人非商業測試，詳見 MACFUSE-LICENSE.txt。
+- WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
+
+### 掛載步驟
+
+1. 完成驅動安裝後開啟 RideDrive。
 2. 按「新增連線」，為每個帳戶取英文名稱。雲端服務會開啟瀏覽器授權。OneDrive 使用 rclone 預設磁碟，企業租戶可能需要額外設定。
 3. SFTP 先在終端機執行 `ssh -p 22 user@host`，按實際資料替換。向管理員核對指紋後才接受並退出，以建立 known_hosts。然後在程式填入主機、連接埠及使用者。留空密碼使用已載入金鑰的 SSH Agent。
    FTP 預設使用 21 埠，會以明文傳送密碼與資料。建議選擇 FTPS 顯式 TLS（21）或隱式 TLS（990）。
@@ -23,9 +32,9 @@
 
 ## 打包
 
-推送 main、v 開頭標籤或手動執行 GitHub Actions 的 Package RideDrive。成功後到該次執行的 Artifacts 下載 windows-latest、macos-15（Apple Silicon）或 macos-15-intel。Windows 是獨立執行檔。驅動需另外安裝。
+推送 main、v 開頭標籤或手動執行 GitHub Actions 的 Package RideDrive。成功後到該次執行的 Artifacts 下載 windows-latest、macos-15（Apple Silicon）或 macos-15-intel。Windows 產物含 MSI 與 EXE。Mac 產物為含驅動安裝映像的 DMG。
 
-本機可在對應平台使用 Python 3.12 和 curl，於專案根目錄執行以下指令。macOS 可使用 python3。
+本機可在對應平台使用 Python 3.12 和 curl，於專案根目錄執行以下指令。macOS 可使用 python3。Windows 需 .NET SDK 及 WiX 5 所需執行階段。
 
 ```sh
 python -m pip install -r requirements.txt

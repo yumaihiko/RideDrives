@@ -28,4 +28,5 @@ jobs:
           if-no-files-found: error
           path: |
             dist/*.exe
+            dist/*.msi
             dist/*.dmg

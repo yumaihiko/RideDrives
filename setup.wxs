@@ -1,0 +1,24 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="RideDrive" Manufacturer="RideDrive" Version="0.2.0" UpgradeCode="412FDE7B-13B6-4647-9B76-1C0C90BCAFEB" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer RideDrive version is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLDIR" Name="RideDrive">
+        <Component Id="Main" Guid="*">
+          <File Id="RideExe" Source="dist\RideDrive.exe"/>
+          <RegistryValue Root="HKCU" Key="Software\RideDrive\Setup" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+          <RemoveFolder Id="Clean" On="uninstall"/>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="Launch" Guid="*">
+        <Shortcut Id="Start" Name="RideDrive" Target="[#RideExe]" WorkingDirectory="INSTALLDIR"/>
+        <RegistryValue Root="HKCU" Key="Software\RideDrive\Setup" Name="Shortcut" Type="integer" Value="1" KeyPath="yes"/>
+      </Component>
+    </StandardDirectory>
+    <Feature Id="App"><ComponentRef Id="Main"/><ComponentRef Id="Launch"/></Feature>
+    <CustomAction Id="OpenRideDrive" FileRef="RideExe" ExeCommand="--first-run" Execute="immediate" Return="asyncNoWait"/>
+    <InstallExecuteSequence><Custom Action="OpenRideDrive" After="InstallFinalize" Condition="NOT Installed AND UILevel &gt;= 4"/></InstallExecuteSequence>
+  </Package>
+</Wix>

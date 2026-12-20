@@ -9,6 +9,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+import drivers
+
 digests = {
     "windows-amd64": "1c75923b4d3f0b3d1faf16447a442b5aaed0cfc32997b3381eb96fd087603a30",
     "osx-amd64": "1616b25d5c5fd07a52498d09480a4fdbeb42e0d21cd3246d2d7df5dddd5ce35a",
@@ -49,6 +51,11 @@ if __name__ == "__main__":
     fetch()
     run(sys.executable, "test_cache.py")
     run(sys.executable, "test_ui.py")
+    extra = []
+    if mac:
+        run("curl", "-fsSL", "--retry", "3", "-o", "macfuse.dmg", drivers.MAC_URL)
+        drivers.verify(Path("macfuse.dmg"), drivers.MAC_SHA)
+        extra = ["--add-data", "macfuse.dmg:.", "--add-data", "MACFUSE-LICENSE.txt:."]
     if win or mac:
         run(
             sys.executable,
@@ -67,6 +74,7 @@ if __name__ == "__main__":
             "RideDrive.png:.",
             "--add-data",
             "RCLONE-LICENSE.txt:.",
+            *extra,
             "app.py",
         )
         binary = (
@@ -75,6 +83,26 @@ if __name__ == "__main__":
             else "dist/RideDrive.app/Contents/MacOS/RideDrive"
         )
         subprocess.run([binary, "--self-test"], check=True, timeout=90)
+        if win:
+            run(
+                "dotnet",
+                "tool",
+                "install",
+                "wix",
+                "--tool-path",
+                "build/tools",
+                "--version",
+                "5.0.2",
+            )
+            run(
+                "build/tools/wix.exe",
+                "build",
+                "-arch",
+                "x64",
+                "setup.wxs",
+                "-o",
+                "dist/RideDrive.msi",
+            )
         if mac:
             stage = Path("build/disk")
             stage.mkdir(exist_ok=True)

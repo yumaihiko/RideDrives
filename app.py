@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import drivers
 from engine import HOME, ROOT, WIN, Mount, create, remotes
 
 STYLE = """
@@ -199,15 +200,13 @@ class Window(QWidget):
         left.addStretch()
         self.count = label("", "mint")
         left.addWidget(self.count)
-        driver, url = (
-            ("WinFsp", "https://winfsp.dev/rel/")
-            if WIN
-            else ("macFUSE", "https://macfuse.github.io/")
-        )
-        left.addWidget(label("首次使用請先安裝 " + driver))
-        left.addWidget(
-            button("前往下載 ↗", lambda: QDesktopServices.openUrl(QUrl(url)))
-        )
+        self.driver_status = label("")
+        left.addWidget(self.driver_status)
+        self.setup = button("安裝 " + drivers.NAME, self.setup_driver)
+        left.addWidget(self.setup)
+        self.driver_state()
+        if getattr(sys, "frozen", False) and not drivers.installed():
+            QTimer.singleShot(600, self.setup_driver)
         layout.addWidget(side)
         right = QVBoxLayout()
         right.setContentsMargins(24, 18, 24, 18)
@@ -254,6 +253,30 @@ class Window(QWidget):
         self.timer.timeout.connect(self.poll)
         self.timer.start(3000)
         self.reload(self.settings.value("last", ""))
+
+    def driver_state(self):
+        ready = drivers.installed()
+        self.driver_status.setText(drivers.NAME + (" 已安裝" if ready else " 尚未安裝"))
+        self.setup.setVisible(not ready)
+
+    def setup_driver(self):
+        msg = (
+            "將從官方下載並安裝 WinFsp。需要網絡及管理員批准。"
+            if WIN
+            else "將開啟內附的 macFUSE 安裝程式。完成後請關閉安裝程式，並按系統提示批准驅動。"
+        )
+        if (
+            QMessageBox.question(self, "安裝磁碟驅動", msg + " 現在繼續？")
+            == QMessageBox.Yes
+        ):
+
+            def complete(result):
+                self.driver_state()
+                self.status.setText(result)
+
+            self.task(
+                drivers.install, complete, "正在準備磁碟驅動，請完成系統安裝提示…"
+            )
 
     def reload(self, name):
         self.names = remotes()
