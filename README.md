@@ -53,7 +53,7 @@ rclone 採 MIT 授權，見 RCLONE-LICENSE.txt。[Qt for Python](https://www.qt.
 
 三個平台全部打包成功後，[GitHub Releases](https://github.com/yumaihiko/RideDrives/releases/latest) 會自動提供 MSI、EXE、兩款 DMG 及 SHA256SUMS.txt。一般版本以 v0.2 加上 Actions 執行序號命名，推送 v 開頭的標籤則沿用標籤名稱。
 
-每次流程結束時只保留最近三次 Package RideDrive 執行紀錄。更早且已完成的紀錄、日誌與 Actions 暫存產物會被刪除。正在執行的工作會跳過，已發佈的 Release、附件和標籤則保留。
+每次流程結束時只保留最近三次 Package RideDrive 執行紀錄。更早且已完成的紀錄、日誌與 Actions 暫存產物會被刪除。正在執行的工作會跳過。每次成功發佈後只保留最近兩個正式 Release 和附件，歷史 Git 標籤保留。
 
 ## 效能與驗證
 
@@ -74,3 +74,10 @@ MSI 在安裝階段展開執行環境，日常使用建議選 MSI，避免每次
 - 勾選「登入時啟動 RideDrive」即可在登入 Windows 或 macOS 時自動開啟。Windows 請使用安裝版或將 EXE 放在固定位置，Mac 請先移至 Applications。移動或移除程式前先取消勾選。
 - 選取連線、設定路徑與磁碟代號，勾選「啟動時自動掛載此連線」。可為多條連線分別設定，兩個選項預設均關閉。第一次請先手動掛載並核對伺服器指紋。
 - 登入啟動後可從系統匣或 Mac 選單列的 RideDrive 騎士圖示開啟視窗。有掛載時關閉視窗會隱藏至系統匣（如可用），要結束請先卸載全部磁碟。若登入時網絡未就緒，請待連線恢復後手動掛載。
+
+
+## 排查 SFTP 連線逾時
+
+先留空「遠端資料夾」，按「測試連線」。部分主機面板顯示的 /home/container/ 是容器內路徑，SFTP 登入時可能已直接進入該資料夾。確認預設目錄可用後，再選擇需要的子目錄。請使用服務商提供的 SFTP 主機、連接埠和完整帳戶名稱。
+
+RideDrive 使用 SFTP 子系統，略過額外的 SSH Shell 與遠端雜湊指令偵測。遇到逾時會檢查主機連接埠、SSH 回應以及預設目錄。程式不會在指定目錄失敗時自行掛載其他路徑。

@@ -130,3 +130,25 @@ with (
         ui.startup()
         app.processEvents()
         mount.assert_called_once()
+
+import subprocess
+from unittest.mock import MagicMock
+
+config = {"type": "sftp", "host": "example.invalid", "port": "2022"}
+sock = MagicMock()
+sock.__enter__.return_value.recv.return_value = b"SSH-2.0-test"
+with (
+    patch.object(engine.socket, "create_connection", return_value=sock),
+    patch.object(
+        engine,
+        "run",
+        side_effect=[subprocess.TimeoutExpired(["lsjson"], 35), '{"IsDir":true}'],
+    ) as probe,
+):
+    try:
+        engine.check_directory("CY-TEST", "CY-TEST:/home/container/", config)
+    except RuntimeError as error:
+        assert "預設目錄可連線" in str(error)
+    else:
+        raise AssertionError("Silently switched path")
+    assert "--sftp-shell-type" in probe.call_args.args

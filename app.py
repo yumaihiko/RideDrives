@@ -282,6 +282,7 @@ class Window(QWidget):
         self.plus = button("＋ 新增連線", self.add)
         row.addWidget(self.box, 1)
         self.edit_button = button("編輯連線", self.edit_account)
+        self.test_button = button("測試連線", self.test_connection)
         row.addWidget(self.edit_button)
         row.addWidget(self.plus)
         right.addLayout(row)
@@ -329,6 +330,7 @@ class Window(QWidget):
         row = QHBoxLayout()
         self.open = button("開啟資料夾", self.browse)
         self.refresh = button("重新整理", self.forget)
+        row.addWidget(self.test_button)
         row.addWidget(self.open)
         row.addWidget(self.refresh)
         right.addLayout(row)
@@ -505,18 +507,20 @@ class Window(QWidget):
         self.count.setText(f"●   {len(self.active)} 個磁碟已掛載")
         for w in [self.path, self.mode, self.access, self.edit_button, self.letter]:
             w.setEnabled(bool(n) and not mounted)
+        self.test_button.setEnabled(bool(n) and not mounted)
         self.mount.setEnabled(bool(n))
         self.mount.setText("卸載磁碟" if mounted else "掛載磁碟")
         self.open.setEnabled(mounted)
         self.refresh.setEnabled(mounted)
 
-    def task(self, fn, success, msg=""):
+    def task(self, fn, success, msg="", retry=None):
         if self.busy:
             if msg:
                 QMessageBox.information(self, "RideDrive", "正在更新狀態，請稍後重試。")
             return
         self.busy = True
         self.callback = success
+        self.retry = retry
         if msg:
             self.setEnabled(False)
             self.status.setText(msg)
@@ -542,6 +546,7 @@ class Window(QWidget):
         callback, self.callback = self.callback, None
         if error and not quiet and not self.isVisible():
             self.restore_window()
+        retry = self.retry or self.toggle
         if isinstance(error, engine.UnknownHost):
             self.status.setText("尚未信任此伺服器")
             if (
@@ -556,7 +561,7 @@ class Window(QWidget):
                 )
                 == QMessageBox.Yes
             ):
-                self.task(error.trust, lambda _: self.toggle(), "正在儲存已核對的金鑰…")
+                self.task(error.trust, lambda _: retry(), "正在儲存已核對的金鑰…")
             return
         if error:
             self.status.setText("請檢查連線及快取" if quiet else "操作失敗")
@@ -579,6 +584,16 @@ class Window(QWidget):
                 "正在新增連線，雲端服務請在瀏覽器完成授權…",
             )
         dlg.deleteLater()
+
+    def test_connection(self):
+        n = self.box.currentData()
+        source = n + ":" + self.path.text()
+        self.task(
+            lambda: engine.check_directory(n, source),
+            lambda _: self.status.setText("連線成功，已確認遠端資料夾。"),
+            "正在檢查連線與遠端資料夾…",
+            retry=self.test_connection,
+        )
 
     def toggle(self):
         n = self.box.currentData() or ""

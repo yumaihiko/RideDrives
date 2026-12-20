@@ -144,8 +144,11 @@ class Mount:
             folder.mkdir(parents=True, exist_ok=True)
             if any(folder.iterdir()):
                 raise ValueError("掛載資料夾必須為空")
-        check_directory(self.name, self.source)
-        cache = connection(self.name).get("ride_cache", "")
+        config = connection(self.name)
+        check_directory(self.name, self.source, config)
+        if config["type"] == "sftp":
+            self.args.extend(SFTP_OPTIONS)
+        cache = config.get("ride_cache", "")
         if re.fullmatch("[a-f0-9]{24}", cache):
             self.args[self.args.index("--cache-dir") + 1] = str(HOME / "cache" / cache)
         with socket.socket() as s:
@@ -164,7 +167,7 @@ class Mount:
                 stdin=subprocess.DEVNULL,
                 creationflags=FLAGS,
             )
-        for _ in range(100):
+        for _ in range(200):
             time.sleep(0.15)
             if self.proc.poll() is not None:
                 raise RuntimeError(
@@ -324,23 +327,99 @@ def host_identity(name, c):
         raise RuntimeError("無法讀取 SSH 主機金鑰，請檢查地址和連接埠。") from e
 
 
-def check_directory(name, source):
+# SFTP-only servers may never answer exec requests for shell or hash detection.
+SFTP_OPTIONS = [
+    "--sftp-shell-type",
+    "none",
+    "--sftp-disable-hashcheck",
+    "--contimeout",
+    "12s",
+]
+
+
+def check_directory(name, source, config=None):
+    c = config if config is not None else connection(name)
+    sftp = c["type"] == "sftp"
+    args = ["lsjson", source, "--stat", "--low-level-retries", "1", "--retries", "1"]
+    if sftp:
+        args.extend([*SFTP_OPTIONS, "--timeout", "20s"])
     try:
-        info = json.loads(
-            run(
-                "lsjson", source, "--stat", "--low-level-retries", "1", "--retries", "1"
-            )
-        )
-    except RuntimeError as exc:
+        info = json.loads(run(*args, timeout=35))
+    except (RuntimeError, subprocess.TimeoutExpired) as exc:
         reason = str(exc)
         if "knownhosts: key mismatch" in reason:
             raise RuntimeError(
                 "伺服器金鑰與已信任記錄不符。已停止連線，請向管理員核對。"
             ) from exc
-        if "knownhosts: key is unknown" in reason:
-            c = connection(name)
-            if c["type"] == "sftp":
-                raise host_identity(name, c) from exc
+        if sftp and "knownhosts: key is unknown" in reason:
+            raise host_identity(name, c) from exc
+        if (
+            "unable to authenticate" in reason
+            or "no supported methods remain" in reason
+        ):
+            raise RuntimeError(
+                "SSH 登入失敗。請核對完整使用者名稱、密碼或 SSH Agent 金鑰。"
+            ) from exc
+        if any(
+            v in reason.lower()
+            for v in ("directory not found", "no such file", "permission denied")
+        ):
+            raise RuntimeError(
+                "遠端資料夾不存在或沒有權限。請先清空遠端資料夾欄位再測試。部分 SFTP 主機登入後已在專案根目錄。"
+            ) from exc
+        if isinstance(exc, subprocess.TimeoutExpired) or any(
+            v in reason.lower()
+            for v in ("timeout", "timed out", "connection refused", "no such host")
+        ):
+            if sftp:
+                diagnose_timeout(name, source, c)
+            raise RuntimeError(
+                "連線逾時或主機無法連線。請檢查網絡和服務狀態。"
+            ) from exc
         raise
     if not info["IsDir"]:
         raise ValueError("請選擇資料夾。")
+
+
+def diagnose_timeout(name, source, c):
+    address = f"{c['host']}:{c['port']}"
+    try:
+        with socket.create_connection((c["host"], int(c["port"])), timeout=4) as sock:
+            sock.settimeout(4)
+            try:
+                banner = sock.recv(1024)
+            except TimeoutError as exc:
+                raise RuntimeError(
+                    f"{address} 可連接，但未收到 SSH 回應。請確認使用 SFTP 專用連接埠。"
+                ) from exc
+    except OSError as exc:
+        raise RuntimeError(
+            f"無法連接 {address}。請核對主機、SFTP 連接埠、網絡及防火牆。"
+        ) from exc
+    if b"SSH-" not in banner:
+        raise RuntimeError(f"{address} 未回傳 SSH 識別資訊。請確認服務類型及連接埠。")
+    if source.partition(":")[2].strip("/"):
+        try:
+            default = json.loads(
+                run(
+                    "lsjson",
+                    name + ":",
+                    "--stat",
+                    *SFTP_OPTIONS,
+                    "--low-level-retries",
+                    "1",
+                    "--retries",
+                    "1",
+                    timeout=10,
+                )
+            )
+        except (RuntimeError, subprocess.TimeoutExpired, ValueError):
+            pass
+        else:
+            if default.get("IsDir"):
+                raise RuntimeError(
+                    "SFTP 預設目錄可連線，但指定路徑逾時。請清空遠端資料夾欄位，再按「測試連線」。"
+                )
+    raise RuntimeError(
+        f"{address} 已回應 SSH，但登入或讀取目錄逾時。請核對 SFTP 帳戶及主機服務狀態。"
+    )

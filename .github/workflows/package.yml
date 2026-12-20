@@ -64,6 +64,17 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
           gh release create "$tag" "${assets[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" \
             --title "RideDrive $tag" --notes "RideDrive 免費使用。Windows x64 請選 MSI 或單檔 EXE。Mac 請選 Apple Silicon (arm64) 或 Intel (amd64) 的 DMG。首次啟動會協助安裝磁碟驅動。詳情請參閱 README。"
+      - name: Retain two newest published releases and keep all Git tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="repos/$GITHUB_REPOSITORY/releases"
+          gh api --paginate --slurp "$base?per_page=100" > releases.json
+          jq -r '[.[][] | select(.draft == false and .prerelease == false)] | sort_by(.published_at, .id) | reverse | .[2:][] | .id' releases.json > old.txt
+          while read -r id; do
+            gh api --method DELETE "$base/$id"
+          done < old.txt
   cleanup:
     if: always()
     needs: [package, release]
