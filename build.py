@@ -99,6 +99,8 @@ if __name__ == "__main__":
                 "build",
                 "-arch",
                 "x64",
+                "-d",
+                "ReleaseVersion=0.2." + os.environ.get("GITHUB_RUN_NUMBER", "0"),
                 "setup.wxs",
                 "-o",
                 "dist/RideDrive.msi",

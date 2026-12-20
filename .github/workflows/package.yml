@@ -30,3 +30,48 @@ jobs:
             dist/*.exe
             dist/*.msi
             dist/*.dmg
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+          path: files
+      - name: Publish desktop installers and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd files
+          assets=(RideDrive.exe RideDrive.msi RideDrive-osx-arm64.dmg RideDrive-osx-amd64.dmg)
+          for file in "${assets[@]}"; do test -s "$file"; done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          tag="v0.2.$GITHUB_RUN_NUMBER"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          gh release create "$tag" "${assets[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --title "RideDrive $tag" --notes "Windows x64 請選 MSI 或單檔 EXE。Mac 請選 Apple Silicon (arm64) 或 Intel (amd64) 的 DMG。首次啟動會協助安裝磁碟驅動。個人測試版，未經開發者簽署或 Apple 公證。詳情請參閱 README。"
+  cleanup:
+    if: always()
+    needs: [package, release]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Keep three newest packaging runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="repos/$GITHUB_REPOSITORY/actions"
+          gh api --paginate "$base/workflows/package.yml/runs?per_page=100" \
+            --jq '.workflow_runs[] | [.run_number,.id,.status] | @tsv' > runs.tsv
+          sort -nr runs.tsv | tail -n +4 | while read -r number id status; do
+            if [[ "$status" == completed && "$id" != "$GITHUB_RUN_ID" ]]; then
+              gh api --method DELETE "$base/runs/$id"
+            fi
+          done

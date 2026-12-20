@@ -44,3 +44,9 @@ python build.py
 建置會下載並核對 rclone SHA-256，執行快取與離線 UI 測試，再用 PyInstaller 打包，確認程式能載入圖示及執行內附引擎。產物位於 dist。Linux 僅跑測試。以上測試不包含實際系統掛載、OAuth 或 SFTP 認證。
 
 rclone 採 MIT 授權，見 RCLONE-LICENSE.txt。[Qt for Python](https://www.qt.io/qt-for-python) 使用開源版，見 [Qt 授權及原始碼](https://code.qt.io/cgit/pyside/pyside-setup.git/)。
+
+## 自動發佈與保留政策
+
+三個平台全部打包成功後，[GitHub Releases](https://github.com/yumaihiko/RideDrives/releases/latest) 會自動提供 MSI、EXE、兩款 DMG 及 SHA256SUMS.txt。一般版本以 v0.2 加上 Actions 執行序號命名，推送 v 開頭的標籤則沿用標籤名稱。
+
+每次流程結束時只保留最近三次 Package RideDrive 執行紀錄。更早且已完成的紀錄、日誌與 Actions 暫存產物會被刪除。正在執行的工作會跳過，已發佈的 Release、附件和標籤則保留。
