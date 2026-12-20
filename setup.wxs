@@ -1,5 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="RideDrive" Manufacturer="RideDrive" Version="$(var.ReleaseVersion)" UpgradeCode="412FDE7B-13B6-4647-9B76-1C0C90BCAFEB" Scope="perUser">
+    <Icon Id="RideIcon.exe" SourceFile="RideDrive.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="RideIcon.exe"/>
     <MajorUpgrade DowngradeErrorMessage="A newer RideDrive version is already installed."/>
     <MediaTemplate EmbedCab="yes"/>
     <StandardDirectory Id="LocalAppDataFolder">
@@ -13,7 +15,7 @@
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="Launch" Guid="EE51B23A-4DED-4407-A924-7D54767847D6">
-        <Shortcut Id="Start" Name="RideDrive" Target="[#RideExe]" WorkingDirectory="INSTALLDIR"/>
+        <Shortcut Id="Start" Icon="RideIcon.exe" Name="RideDrive" Target="[#RideExe]" WorkingDirectory="INSTALLDIR"/>
         <RegistryValue Root="HKCU" Key="Software\RideDrive\Setup" Name="Shortcut" Type="integer" Value="1" KeyPath="yes"/>
       </Component>
     </StandardDirectory>

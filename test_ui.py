@@ -57,3 +57,76 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("[Drive01]\ntype = drive\n[dev-1]\ntype = sftp\n", encoding="utf8")
     with patch.object(engine, "BASE", ["rclone", "--config", str(path)]):
         assert engine.remotes() == ["Drive01", "dev-1"]
+
+assert engine.drive_target("Z:", {"C"}) == "Z:"
+assert engine.drive_target("", {"R"}) == "S:"
+try:
+    engine.drive_target("Z:", {"Z"})
+except ValueError:
+    pass
+else:
+    raise AssertionError("Drive letter collision")
+from PySide6.QtCore import QSettings
+
+with (
+    tempfile.TemporaryDirectory() as tmp,
+    patch("app.WIN", True),
+    patch("app.remotes", return_value=["CY-TEST", "Other"]),
+):
+    ui = Window()
+    ui.settings = QSettings(str(Path(tmp) / "settings.ini"), QSettings.IniFormat)
+    ui.reload("CY-TEST")
+    ui.letter.setCurrentIndex(ui.letter.findData("Z:"))
+    ui.letter.activated.emit(ui.letter.currentIndex())
+    ui.box.setCurrentIndex(1)
+    assert ui.letter.currentData() == ""
+    ui.box.setCurrentIndex(0)
+    assert ui.letter.currentData() == "Z:"
+    with patch.object(
+        engine, "BASE", [str(engine.EXE), "--config", str(Path(tmp) / "test.conf")]
+    ):
+        engine.run(
+            "config",
+            "create",
+            "CY-TEST",
+            "sftp",
+            "host",
+            "localhost",
+            "user",
+            "demo",
+            "port",
+            "22",
+            "--no-output",
+        )
+        dlg = Account(ui, "CY-TEST")
+        assert dlg.host.text() == "localhost" and not dlg.password.text()
+        dlg.port.setText("2222")
+        dlg.password.setText("temporary-test")
+        dlg.validate()
+        engine.update(*dlg.values)
+        old = engine.connection("CY-TEST")
+        assert old["port"] == "2222" and old["pass"]
+        engine.update("CY-TEST", "sftp", "localhost", "demo", "2222", "")
+        assert engine.connection("CY-TEST")["pass"] == old["pass"]
+        with patch.object(
+            engine, "run", side_effect=RuntimeError("knownhosts: key mismatch")
+        ):
+            try:
+                engine.check_directory("CY-TEST", "CY-TEST:")
+            except RuntimeError as exc:
+                assert "不符" in str(exc)
+            else:
+                raise AssertionError("Changed key accepted")
+    ui.auto.click()
+    ui.box.setCurrentIndex(1)
+    assert not ui.auto.isChecked()
+    ui.box.setCurrentIndex(0)
+    assert ui.auto.isChecked()
+    with (
+        patch("app.QSystemTrayIcon.isSystemTrayAvailable", return_value=False),
+        patch("drivers.installed", return_value=True),
+        patch.object(ui, "toggle") as mount,
+    ):
+        ui.startup()
+        app.processEvents()
+        mount.assert_called_once()

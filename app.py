@@ -14,6 +14,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -21,13 +22,17 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
 import drivers
+import engine
+import login_item
 from engine import HOME, ROOT, WIN, Mount, create, remotes
 
 STYLE = """
@@ -39,7 +44,6 @@ QLabel {background:transparent}
 #side #mint {color:#38f3cc;font-weight:700}
 QPushButton,QLineEdit,QComboBox {background:white;border:1px solid #d9e2ed;border-radius:9px;padding:10px}
 QPushButton {font-weight:600}
-QComboBox::drop-down {border:0;width:24px}
 QPushButton:hover {background:#e0edff}
 #primary {background:#0d4660;color:white;padding:14px}
 #primary:hover {background:#126b79}
@@ -70,9 +74,10 @@ def edit(hint):
 
 
 class Account(QDialog):
-    def __init__(self, parent):
+    def __init__(self, parent, existing=None):
         super().__init__(parent)
-        self.setWindowTitle("新增連線")
+        self.existing = existing
+        self.setWindowTitle("編輯連線" if existing else "新增連線")
         self.setMinimumWidth(440)
         f = QFormLayout(self)
         f.setContentsMargins(26, 26, 26, 26)
@@ -90,7 +95,7 @@ class Account(QDialog):
         )
         f.addRow("服務", self.kind)
         self.name = edit("例如 Studio 或 Work-01")
-        f.addRow("連線名稱", self.name)
+        f.addRow("顯示名稱" if existing else "連線名稱", self.name)
         self.host, self.port, self.user, self.password = map(
             edit, ["server.example.com", "22", "SSH 使用者", "留空使用 SSH Agent"]
         )
@@ -114,7 +119,7 @@ class Account(QDialog):
                 "留空使用 SSH Agent" if i == 1 else "FTP 密碼"
             )
             tip.setText(
-                "請先用 ssh 核對主機指紋。密碼以可還原格式保存在本機，建議使用 SSH Agent。"
+                "首次掛載時請向管理員核對主機指紋。密碼以可還原格式保存在本機，建議使用 SSH Agent。"
                 if i == 1
                 else "FTP 會以明文傳送帳戶、密碼及檔案。建議使用 FTPS。"
                 if i == 6
@@ -125,14 +130,61 @@ class Account(QDialog):
             self.adjustSize()
 
         self.kind.currentIndexChanged.connect(change)
-        f.addRow(button("繼續", self.validate, True))
         change(0)
+        if existing:
+            c = engine.connection(existing)
+            index = [
+                "drive",
+                "sftp",
+                "onedrive",
+                "dropbox",
+                "explicit_tls",
+                "tls",
+                "ftp",
+            ].index(engine.protocol(c))
+            self.kind.setCurrentIndex(index)
+            self.kind.setEnabled(False)
+            self.name.setText(parent.box.currentText())
+            self.host.setText(c.get("host", ""))
+            self.port.setText(c.get("port", ""))
+            self.user.setText(c.get("user", ""))
+            self.password.setPlaceholderText("留空保留原密碼")
+            self.agent = QCheckBox("使用 SSH Agent")
+            if index == 1:
+                f.addRow(self.agent)
+                self.agent.toggled.connect(self.password.setDisabled)
+                self.agent.setChecked(c.get("key_use_agent") == "true")
+            if index in (0, 2, 3):
+                tip.setText("授權帳戶保持不變。要使用其他帳戶，請新增連線。")
+            else:
+                tip.setText(
+                    "更換主機、連接埠或帳戶前，請確認檔案已上傳完成。變更後需要重新輸入密碼或使用 SSH Agent。"
+                )
+            self.folder = edit("留空使用預設目錄")
+            self.folder.setText(parent.path.text())
+            f.addRow("遠端資料夾", self.folder)
+        f.addRow(button("儲存" if existing else "繼續", self.validate, True))
 
     def validate(self):
         name = self.name.text().strip()
         port = self.port.text() or self.port.placeholderText()
-        if not re.fullmatch("[A-Za-z][A-Za-z0-9_-]{1,30}", name) or name.lower() in [
-            s.lower() for s in self.parent().names
+        if self.existing:
+            if (
+                not name
+                or len(name) > 48
+                or any(
+                    name.casefold() == self.parent().box.itemText(i).casefold()
+                    and self.parent().box.itemData(i) != self.existing
+                    for i in range(self.parent().box.count())
+                )
+            ):
+                return QMessageBox.warning(self, "名稱無效", "請輸入不重複的顯示名稱。")
+            self.alias = name
+            name = self.existing
+        elif not re.fullmatch("[A-Za-z][A-Za-z0-9_-]{1,30}", name) or name.lower() in [
+            s.lower()
+            for s in self.parent().names
+            + [self.parent().box.itemText(i) for i in range(self.parent().box.count())]
         ]:
             return QMessageBox.warning(
                 self,
@@ -148,7 +200,11 @@ class Account(QDialog):
             return QMessageBox.warning(
                 self, "資料不完整", "請填寫主機、帳戶和有效連接埠。"
             )
-        if self.kind.currentIndex() >= 4 and not self.password.text():
+        if (
+            not self.existing
+            and self.kind.currentIndex() >= 4
+            and not self.password.text()
+        ):
             return QMessageBox.warning(self, "資料不完整", "請輸入 FTP 密碼。")
         if (
             self.kind.currentIndex() == 6
@@ -225,11 +281,24 @@ class Window(QWidget):
         self.box.setPlaceholderText("新增第一個雲端連線")
         self.plus = button("＋ 新增連線", self.add)
         row.addWidget(self.box, 1)
+        self.edit_button = button("編輯連線", self.edit_account)
+        row.addWidget(self.edit_button)
         row.addWidget(self.plus)
         right.addLayout(row)
         right.addWidget(label("遠端資料夾"))
         self.path = edit("留空掛載預設目錄，或輸入 projects/app")
         right.addWidget(self.path)
+        self.letter = QComboBox()
+        if WIN:
+            self.letter.addItem("自動", "")
+            for code in range(90, 64, -1):
+                drive = chr(code) + ":"
+                self.letter.addItem(drive, drive)
+            row = QHBoxLayout()
+            row.addWidget(label("磁碟代號"))
+            row.addWidget(self.letter, 1)
+            right.addLayout(row)
+            self.letter.activated.connect(self.save_letter)
         self.mode = QComboBox()
         self.mode.addItems(
             ["開發加速  ·  目錄快取 10 分鐘", "多人協作  ·  目錄快取 15 秒"]
@@ -243,6 +312,15 @@ class Window(QWidget):
         right.addWidget(
             label("常用檔案會保留在本機。其他人修改後，可按「重新整理」更新目錄。")
         )
+        row = QHBoxLayout()
+        self.login = QCheckBox("登入時啟動 RideDrive")
+        self.login.setChecked(login_item.enabled())
+        self.login.clicked.connect(self.configure_login)
+        self.auto = QCheckBox("啟動時自動掛載此連線")
+        self.auto.clicked.connect(self.save_auto)
+        row.addWidget(self.login)
+        row.addWidget(self.auto)
+        right.addLayout(row)
         right.addStretch()
         self.status = label("", "status")
         right.addWidget(self.status)
@@ -254,12 +332,75 @@ class Window(QWidget):
         row.addWidget(self.open)
         row.addWidget(self.refresh)
         right.addLayout(row)
-        self.box.currentTextChanged.connect(self.select)
+        self.path.textEdited.connect(self.save_preferences)
+        self.mode.activated.connect(self.save_preferences)
+        self.access.activated.connect(self.save_preferences)
+        self.box.currentIndexChanged.connect(self.select)
         self.done.connect(self.finish)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.setInterval(3000)
         self.reload(self.settings.value("last", ""))
+
+    def configure_login(self, on):
+        try:
+            login_item.configure(on)
+        except OSError as e:
+            self.login.setChecked(login_item.enabled())
+            QMessageBox.warning(self, "RideDrive", str(e))
+
+    def save_auto(self, on):
+        n = self.box.currentData()
+        if n:
+            self.settings.setValue(n + "/auto", int(on))
+
+    def save_preferences(self):
+        n = self.box.currentData()
+        if n and n not in self.active:
+            self.settings.setValue(n + "/path", self.path.text())
+            self.settings.setValue(n + "/mode", self.mode.currentIndex())
+            self.settings.setValue(n + "/access", self.access.currentIndex())
+
+    def startup(self):
+        self.tray = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(self.windowIcon(), self)
+            self.tray.setToolTip("RideDrive")
+            menu = QMenu(self)
+            menu.addAction("開啟 RideDrive", self.restore_window)
+            menu.addAction("隱藏視窗", self.hide)
+            self.tray.setContextMenu(menu)
+            self.tray.activated.connect(self.tray_clicked)
+            self.tray.show()
+        self.pending = [
+            n for n in self.names if self.settings.value(n + "/auto", 0, type=int)
+        ]
+        if "--login" in sys.argv and self.tray and drivers.installed():
+            self.hide()
+        if self.pending and drivers.installed():
+            QTimer.singleShot(0, self.next_mount)
+
+    def tray_clicked(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.restore_window()
+
+    def restore_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def next_mount(self):
+        if not self.pending:
+            return
+        if not self.busy and not QApplication.activeModalWidget():
+            name = self.pending.pop(0)
+            if name not in self.active and self.settings.value(
+                name + "/auto", 0, type=int
+            ):
+                self.box.setCurrentIndex(self.box.findData(name))
+                self.toggle()
+        if self.pending:
+            QTimer.singleShot(500, self.next_mount)
 
     def driver_state(self):
         ready = drivers.installed()
@@ -289,14 +430,61 @@ class Window(QWidget):
         self.names = remotes()
         guard = QSignalBlocker(self.box)
         self.box.clear()
-        self.box.addItems(self.names)
+        for n in self.names:
+            self.box.addItem(self.settings.value(n + "/alias", n), n)
         if self.names:
-            self.box.setCurrentText(name if name in self.names else self.names[0])
+            self.box.setCurrentIndex(
+                self.names.index(name) if name in self.names else 0
+            )
         guard.unblock()
         self.select()
 
+    def save_letter(self):
+        n = self.box.currentData()
+        if n:
+            self.settings.setValue(n + "/letter", self.letter.currentData())
+
+    def edit_account(self):
+        n = self.box.currentData()
+        if not n or n in self.active:
+            return
+        try:
+            dlg = Account(self, n)
+        except (ValueError, OSError, KeyError) as exc:
+            return QMessageBox.warning(self, "RideDrive", str(exc))
+        if dlg.exec():
+            values = dlg.values
+            alias = dlg.alias
+            folder = dlg.folder.text()
+            agent = dlg.agent.isChecked()
+            dlg.password.clear()
+            del dlg.values
+
+            def saved(_):
+                self.settings.setValue(n + "/alias", alias)
+                self.settings.setValue(n + "/path", folder)
+                self.box.setItemText(self.box.currentIndex(), alias)
+                self.path.setText(folder)
+                self.status.setText("連線設定已儲存")
+
+            self.task(lambda: engine.update(*values, agent=agent), saved, "儲存設定中…")
+        dlg.deleteLater()
+
     def select(self):
-        n = self.box.currentText()
+        n = self.box.currentData() or ""
+        self.auto.setEnabled(bool(n))
+        self.auto.setChecked(
+            bool(self.settings.value(n + "/auto", 0, type=int)) if n else False
+        )
+        if WIN:
+            self.letter.setCurrentIndex(
+                max(
+                    0,
+                    self.letter.findData(
+                        self.settings.value(n + "/letter", "") if n else ""
+                    ),
+                )
+            )
         self.path.setText(self.settings.value(n + "/path", "") if n else "")
         for key, w in [("mode", self.mode), ("access", self.access)]:
             w.setCurrentIndex(int(self.settings.value(n + "/" + key, 0)) if n else 0)
@@ -308,14 +496,14 @@ class Window(QWidget):
             self.poll()
 
     def update_controls(self):
-        n = self.box.currentText()
+        n = self.box.currentData() or ""
         mounted = n in self.active
         if not self.active:
             self.timer.stop()
         elif not self.timer.isActive():
             self.timer.start()
         self.count.setText(f"●   {len(self.active)} 個磁碟已掛載")
-        for w in [self.path, self.mode, self.access]:
+        for w in [self.path, self.mode, self.access, self.edit_button, self.letter]:
             w.setEnabled(bool(n) and not mounted)
         self.mount.setEnabled(bool(n))
         self.mount.setText("卸載磁碟" if mounted else "掛載磁碟")
@@ -352,13 +540,31 @@ class Window(QWidget):
         self.setEnabled(True)
         self.busy = False
         callback, self.callback = self.callback, None
+        if error and not quiet and not self.isVisible():
+            self.restore_window()
+        if isinstance(error, engine.UnknownHost):
+            self.status.setText("尚未信任此伺服器")
+            if (
+                QMessageBox.question(
+                    self,
+                    "首次連線 · 核對 SSH 指紋",
+                    str(error)
+                    + "\n\n請向管理員核對 SHA256 指紋。確認相符後才按 Yes，將金鑰存入下列檔案並重試。\n"
+                    + error.c["known_hosts_file"],
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                == QMessageBox.Yes
+            ):
+                self.task(error.trust, lambda _: self.toggle(), "正在儲存已核對的金鑰…")
+            return
         if error:
             self.status.setText("請檢查連線及快取" if quiet else "操作失敗")
             if not quiet:
                 QMessageBox.warning(self, "RideDrive", str(error)[-650:])
         else:
             callback(result)
-        if not quiet:
+        if not quiet and not self.busy:
             self.update_controls()
 
     def add(self):
@@ -375,7 +581,7 @@ class Window(QWidget):
         dlg.deleteLater()
 
     def toggle(self):
-        n = self.box.currentText()
+        n = self.box.currentData() or ""
         if n in self.active:
             if (
                 QMessageBox.question(
@@ -404,8 +610,10 @@ class Window(QWidget):
                 self.path.text(),
                 self.mode.currentIndex() == 0,
                 self.access.currentIndex() == 1,
+                self.letter.currentData() if WIN else "",
             )
         except (ValueError, OSError) as e:
+            self.restore_window()
             return QMessageBox.warning(self, "RideDrive", str(e))
 
         def started(_):
@@ -415,7 +623,7 @@ class Window(QWidget):
         self.task(m.start, started, "正在連接並掛載…")
 
     def poll(self):
-        n = self.box.currentText()
+        n = self.box.currentData() or ""
         if self.busy:
             return
         dead = [key for key, m in self.active.items() if m.proc.poll() is not None]
@@ -432,7 +640,7 @@ class Window(QWidget):
         m = self.active[n]
 
         def show(val):
-            if self.box.currentText() == n:
+            if (self.box.currentData() or "") == n:
                 self.status.setText(
                     f"{m.target}  ·  快取 {val[1]:.1f} MB  ·  待上傳 {val[0]}"
                 )
@@ -440,11 +648,11 @@ class Window(QWidget):
         self.task(m.stats, show)
 
     def browse(self):
-        path = self.active[self.box.currentText()].target
+        path = self.active[(self.box.currentData() or "")].target
         QDesktopServices.openUrl(QUrl.fromLocalFile(path + ("/" if WIN else "")))
 
     def forget(self):
-        m = self.active[self.box.currentText()]
+        m = self.active[(self.box.currentData() or "")]
         self.task(
             lambda: m.call("vfs/forget"),
             lambda _: self.status.setText("目錄已刷新，請重新開啟資料夾。"),
@@ -454,6 +662,10 @@ class Window(QWidget):
     def closeEvent(self, event):
         if self.active or self.busy:
             event.ignore()
+            if self.active and getattr(self, "tray", None) and self.isVisible():
+                self.hide()
+                return
+            self.restore_window()
             QMessageBox.information(
                 self, "RideDrive", "請等待操作完成並逐一卸載磁碟，才可退出。"
             )
@@ -470,9 +682,15 @@ if __name__ == "__main__":
             sys.exit(2)
         QMessageBox.information(None, "RideDrive", "程式已在執行或無法鎖定設定資料夾。")
         sys.exit()
+    app.setWindowIcon(QIcon(str(ROOT / "RideDrive.ico")))
     window = Window()
     window.show()
+    if not testing:
+        window.startup()
     if testing:
+        import paramiko
+
+        assert paramiko.Transport
         from engine import run
 
         app.processEvents()

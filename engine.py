@@ -70,9 +70,7 @@ def create(name, provider, host, user, port, password):
             opts.extend([provider, "true"])
         provider = "ftp"
     elif provider == "sftp":
-        known = Path.home() / ".ssh" / "known_hosts"
-        if not known.exists():
-            raise ValueError("請先在終端機用 ssh 登入伺服器並核對主機指紋。")
+        known = known_file()
         opts = [
             "host",
             host,
@@ -118,7 +116,7 @@ def options(fast):
 
 
 class Mount:
-    def __init__(self, name, path, fast, readonly):
+    def __init__(self, name, path, fast, readonly, letter=""):
         self.name = name
         self.source = name + ":" + path
         if WIN:
@@ -130,10 +128,7 @@ class Mount:
                 raise OSError("無法取得可用磁碟")
             drives = {chr(65 + i) for i in range(26) if mask & (1 << i)}
         self.target = (
-            next(
-                (c + ":" for c in "RSTUVWXYZQPONMLKJIHGFED" if c not in drives),
-                None,
-            )
+            drive_target(letter, drives)
             if WIN
             else str(Path.home() / "RideDrive" / name)
         )
@@ -149,8 +144,10 @@ class Mount:
             folder.mkdir(parents=True, exist_ok=True)
             if any(folder.iterdir()):
                 raise ValueError("掛載資料夾必須為空")
-        if not json.loads(run("lsjson", self.source, "--stat"))["IsDir"]:
-            raise ValueError("請選擇資料夾。")
+        check_directory(self.name, self.source)
+        cache = connection(self.name).get("ride_cache", "")
+        if re.fullmatch("[a-f0-9]{24}", cache):
+            self.args[self.args.index("--cache-dir") + 1] = str(HOME / "cache" / cache)
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.addr = "127.0.0.1:" + str(s.getsockname()[1])
@@ -218,3 +215,132 @@ class Mount:
             raise RuntimeError("仍有檔案等待上傳，請稍後再試。")
         self.call("core/quit")
         self.proc.wait(timeout=10)
+
+
+def connection(name):
+    from configparser import RawConfigParser
+
+    cfg = RawConfigParser(strict=False)
+    cfg.read(BASE[-1], encoding="utf-8-sig")
+    if not cfg.has_section(name):
+        raise ValueError("找不到連線設定")
+    return dict(cfg[name])
+
+
+def protocol(c):
+    if c["type"] == "ftp":
+        for mode in ("explicit_tls", "tls"):
+            if c.get(mode) == "true":
+                return mode
+    return c["type"]
+
+
+def update(name, provider, host, user, port, password, agent=False):
+    old = connection(name)
+    if protocol(old) != provider:
+        raise ValueError("服務設定已改變，請重新開啟。")
+    if old["type"] not in ("sftp", "ftp"):
+        return
+    changed = (host, user, port) != (old["host"], old["user"], old["port"])
+    opts = ["host", host, "user", user, "port", port]
+    if provider == "sftp" and agent:
+        opts += ["key_use_agent", "true", "pass", ""]
+    elif password:
+        opts += ["pass", run("obscure", "-", data=password), "--no-obscure"]
+        if provider == "sftp":
+            opts += ["key_use_agent", "false"]
+    elif changed:
+        raise ValueError("變更主機、連接埠或帳戶時，請重新輸入密碼或使用 SSH Agent。")
+    elif old.get("key_use_agent") == "true":
+        raise ValueError("請輸入新密碼或使用 SSH Agent。")
+    if changed:
+        opts += ["ride_cache", secrets.token_hex(12)]
+        if provider == "sftp":
+            opts += ["host_key_algorithms", "", "known_hosts_file", str(known_file())]
+    run("config", "update", name, *opts, "--no-output")
+
+
+def known_file():
+    known = Path.home() / ".ssh" / "known_hosts"
+    if not known.exists():
+        known = HOME / "known_hosts"
+        known.touch(mode=0o600, exist_ok=True)
+    return known
+
+
+def drive_target(letter, used):
+    if letter:
+        if not re.fullmatch("[A-Z]:", letter):
+            raise ValueError("無效磁碟代號")
+        if letter[0] in used:
+            raise ValueError(f"{letter} 已被佔用，請換一個代號或選擇自動。")
+        return letter
+    return next((c + ":" for c in "RSTUVWXYZQPONMLKJIHGFED" if c not in used), None)
+
+
+class UnknownHost(RuntimeError):
+    def __init__(self, name, c, key):
+        self.name = name
+        self.c = c
+        self.key = key
+        super().__init__(
+            f"{c['host']}  ·  {c['port']}\n{key.get_name()}\n{key.fingerprint}"
+        )
+
+    def trust(self):
+        c = self.c
+        if connection(self.name) != c:
+            raise ValueError("設定已變更，請重試。")
+        host = c["host"].strip("[]")
+        if not re.fullmatch(r"[\w.:%-]+", host):
+            raise ValueError("主機地址無效")
+        address = (
+            f"[{host}]:{c['port']}"
+            if int(c["port"]) != 22
+            else f"[{host}]"
+            if ":" in host
+            else host
+        )
+        path = Path(c["known_hosts_file"])
+        with path.open("a", encoding="utf8", newline="\n") as file:
+            file.write(f"\n{address} {self.key.get_name()} {self.key.get_base64()}\n")
+        algo = self.key.get_name()
+        if algo == "ssh-rsa":
+            algo = "rsa-sha2-512 rsa-sha2-256"
+        run("config", "update", self.name, "host_key_algorithms", algo, "--no-output")
+
+
+def host_identity(name, c):
+    import paramiko
+
+    try:
+        with (
+            socket.create_connection((c["host"], int(c["port"])), timeout=10) as sock,
+            paramiko.Transport(sock) as transport,
+        ):
+            transport.start_client(timeout=10)
+            return UnknownHost(name, c, transport.get_remote_server_key())
+    except paramiko.SSHException as e:
+        raise RuntimeError("無法讀取 SSH 主機金鑰，請檢查地址和連接埠。") from e
+
+
+def check_directory(name, source):
+    try:
+        info = json.loads(
+            run(
+                "lsjson", source, "--stat", "--low-level-retries", "1", "--retries", "1"
+            )
+        )
+    except RuntimeError as exc:
+        reason = str(exc)
+        if "knownhosts: key mismatch" in reason:
+            raise RuntimeError(
+                "伺服器金鑰與已信任記錄不符。已停止連線，請向管理員核對。"
+            ) from exc
+        if "knownhosts: key is unknown" in reason:
+            c = connection(name)
+            if c["type"] == "sftp":
+                raise host_identity(name, c) from exc
+        raise
+    if not info["IsDir"]:
+        raise ValueError("請選擇資料夾。")
