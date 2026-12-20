@@ -58,3 +58,9 @@ rclone 採 MIT 授權，見 RCLONE-LICENSE.txt。[Qt for Python](https://www.qt.
 Linux 測試機以 Qt offscreen 啟動七次，量度至首次處理畫面事件。啟動時間中位數由 246.5 ms 降至 162.5 ms，該時點介面常駐記憶體中位數由 71.3 MiB 降至 64.0 MiB。測試不包含 Windows EXE 解壓、已掛載的磁碟、網絡傳輸或作業系統快取。
 
 本機執行 `python test_cache.py` 可核對首次與重複讀取的 HTTP GET 次數，`python test_ui.py` 可檢查連線介面、背景任務、閒置計時器及卸載保護。使用測試伺服器驗證了 FTP 及 SFTP 的檔案上傳下載。實際雲端 OAuth、FTPS 握手、驅動安裝及掛載仍需在目標裝置驗證。
+
+## Windows 啟動修正與安裝驗證
+
+如果舊版開啟時顯示 `QLockFile.tryLock() takes exactly one argument`，請關閉錯誤視窗並安裝最新 MSI，再從開始功能表開啟 RideDrive。無需刪除 .ridedrive 或重新設定帳戶。單檔 EXE 使用者請換用新版 EXE。
+
+MSI 在安裝階段展開執行環境，日常使用建議選 MSI，避免每次開啟單檔 EXE 都要解壓。啟動時以零等待取得單一執行個體鎖。自測會實際取得鎖、顯示主視窗、檢查第二次取鎖失敗及啟動 rclone。Windows Actions 會在臨時環境安裝 MSI、啟動兩次再解除安裝，自測期間略過驅動安裝對話框。

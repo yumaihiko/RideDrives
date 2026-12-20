@@ -208,7 +208,11 @@ class Window(QWidget):
         self.setup = button("安裝 " + drivers.NAME, self.setup_driver)
         left.addWidget(self.setup)
         self.driver_state()
-        if getattr(sys, "frozen", False) and not drivers.installed():
+        if (
+            getattr(sys, "frozen", False)
+            and "--self-test" not in sys.argv
+            and not drivers.installed()
+        ):
             QTimer.singleShot(600, self.setup_driver)
         layout.addWidget(side)
         right = QVBoxLayout()
@@ -459,16 +463,25 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
-    if "--self-test" in sys.argv:
-        from engine import run
-
-        run("version")
-        assert not QPixmap(str(ROOT / "RideDrive.ico")).isNull()
-        sys.exit(0)
+    testing = "--self-test" in sys.argv
     lock = QLockFile(str(HOME / "app.lock"))
-    if not lock.tryLock():
-        QMessageBox.information(None, "RideDrive", "程式已在執行。")
+    if not lock.tryLock(0):
+        if testing:
+            sys.exit(2)
+        QMessageBox.information(None, "RideDrive", "程式已在執行或無法鎖定設定資料夾。")
         sys.exit()
     window = Window()
     window.show()
-    sys.exit(app.exec())
+    if testing:
+        from engine import run
+
+        app.processEvents()
+        if not window.isVisible() or QPixmap(str(ROOT / "RideDrive.ico")).isNull():
+            sys.exit(3)
+        if QLockFile(str(HOME / "app.lock")).tryLock(0):
+            sys.exit(4)
+        run("version")
+        QTimer.singleShot(0, window.close)
+    code = app.exec()
+    lock.unlock()
+    sys.exit(code)

@@ -51,13 +51,16 @@ if __name__ == "__main__":
     fetch()
     run(sys.executable, "test_cache.py")
     run(sys.executable, "test_ui.py")
+    if not (win or mac):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    run(sys.executable, "app.py", "--self-test")
     extra = []
     if mac:
         run("curl", "-fsSL", "--retry", "3", "-o", "macfuse.dmg", drivers.MAC_URL)
         drivers.verify(Path("macfuse.dmg"), drivers.MAC_SHA)
         extra = ["--add-data", "macfuse.dmg:.", "--add-data", "MACFUSE-LICENSE.txt:."]
     if win or mac:
-        run(
+        bundle = [
             sys.executable,
             "-m",
             "PyInstaller",
@@ -76,7 +79,8 @@ if __name__ == "__main__":
             "RCLONE-LICENSE.txt:.",
             *extra,
             "app.py",
-        )
+        ]
+        run(*bundle)
         binary = (
             "dist/RideDrive.exe"
             if win
@@ -84,6 +88,11 @@ if __name__ == "__main__":
         )
         subprocess.run([binary, "--self-test"], check=True, timeout=90)
         if win:
+            from windows_msi import manifest
+
+            bundle[bundle.index("--onefile")] = "--onedir"
+            run(*bundle)
+            manifest()
             run(
                 "dotnet",
                 "tool",
@@ -102,6 +111,7 @@ if __name__ == "__main__":
                 "-d",
                 "ReleaseVersion=0.2." + os.environ.get("GITHUB_RUN_NUMBER", "0"),
                 "setup.wxs",
+                "build/runtime.wxs",
                 "-o",
                 "dist/RideDrive.msi",
             )
