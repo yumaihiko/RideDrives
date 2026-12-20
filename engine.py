@@ -21,6 +21,7 @@ FLAGS = subprocess.CREATE_NO_WINDOW if WIN else 0
 def run(*args, data="", timeout=30):
     result = subprocess.run(
         BASE + list(args),
+        check=False,
         input=data,
         capture_output=True,
         encoding="utf8",

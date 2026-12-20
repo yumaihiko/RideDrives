@@ -1,4 +1,5 @@
 import re
+import subprocess
 import sys
 import threading
 
@@ -262,7 +263,13 @@ class Window(QWidget):
         def worker():
             try:
                 self.done.emit(fn(), None)
-            except Exception as e:
+            except (
+                ValueError,
+                OSError,
+                RuntimeError,
+                subprocess.SubprocessError,
+                KeyError,
+            ) as e:
                 self.done.emit(None, e)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -320,7 +327,7 @@ class Window(QWidget):
                 self.mode.currentIndex() == 0,
                 self.access.currentIndex() == 1,
             )
-        except Exception as e:
+        except (ValueError, OSError) as e:
             return QMessageBox.warning(self, "RideDrive", str(e))
 
         def started(_):
