@@ -1,6 +1,7 @@
 import re
 import subprocess
 import sys
+import time
 
 from PySide6.QtCore import (
     QLockFile,
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import diagnostics
 import drivers
 import engine
 import login_item
@@ -155,7 +157,13 @@ class Account(QDialog):
                 self.agent.toggled.connect(self.password.setDisabled)
                 self.agent.setChecked(c.get("key_use_agent") == "true")
             if index in (0, 2, 3):
-                tip.setText("授權帳戶保持不變。要使用其他帳戶，請新增連線。")
+                tip.setText("重新授權請使用原帳戶。要使用其他帳戶，請新增連線。")
+                f.addRow(
+                    button(
+                        "重新授權",
+                        lambda: parent.authorize(existing, c["type"], True, self),
+                    )
+                )
             else:
                 tip.setText(
                     "更換主機、連接埠或帳戶前，請確認檔案已上傳完成。變更後需要重新輸入密碼或使用 SSH Agent。"
@@ -263,6 +271,7 @@ class Window(QWidget):
         left.addWidget(self.driver_status)
         self.setup = button("安裝 " + drivers.NAME, self.setup_driver)
         left.addWidget(self.setup)
+        left.addWidget(button("錯誤日誌", self.show_logs))
         self.driver_state()
         if (
             getattr(sys, "frozen", False)
@@ -513,12 +522,65 @@ class Window(QWidget):
         self.open.setEnabled(mounted)
         self.refresh.setEnabled(mounted)
 
-    def task(self, fn, success, msg="", retry=None):
+    def show_logs(self):
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("RideDrive · 錯誤日誌")
+        dlg.resize(670, 370)
+        layout = QVBoxLayout(dlg)
+        layout.addWidget(
+            label("最近的錯誤摘要。只需分享相關行，請勿分享帳戶設定或登入連結。")
+        )
+        box = QPlainTextEdit(diagnostics.read())
+        box.setReadOnly(True)
+        layout.addWidget(box)
+        layout.addWidget(
+            button(
+                "複製日誌", lambda: QApplication.clipboard().setText(box.toPlainText())
+            )
+        )
+        dlg.exec()
+        dlg.deleteLater()
+
+    def authorize(self, name, provider, reconnect=False, parent=None):
+        from authorization import Login
+
+        dialog = Login(parent or self, name, provider, reconnect)
+        if dialog.exec():
+            if reconnect:
+                QMessageBox.information(parent, "RideDrive", "已完成重新授權。")
+            else:
+                self.reload(name)
+                self.status.setText("授權完成，可測試連線。")
+        dialog.deleteLater()
+
+    def task(self, fn, success, msg="", retry=None, provider=None):
         if self.busy:
             if msg:
                 QMessageBox.information(self, "RideDrive", "正在更新狀態，請稍後重試。")
             return
         self.busy = True
+        self.operation_start = time.monotonic()
+        self.operation_provider = provider
+        self.operation_name = self.box.currentData()
+        self.operation = next(
+            (
+                v
+                for k, v in [
+                    ("檢查連線", "test"),
+                    ("掛載", "mount"),
+                    ("上傳狀態", "disconnect"),
+                    ("驅動", "driver"),
+                    ("刷新", "refresh"),
+                    ("金鑰", "verify"),
+                    ("儲存", "settings"),
+                    ("新增", "connect"),
+                ]
+                if k in msg
+            ),
+            "status",
+        )
         self.callback = success
         self.retry = retry
         if msg:
@@ -564,9 +626,25 @@ class Window(QWidget):
                 self.task(error.trust, lambda _: retry(), "正在儲存已核對的金鑰…")
             return
         if error:
+            provider = self.operation_provider
+            if not provider and self.operation_name:
+                try:
+                    provider = engine.connection(self.operation_name).get("type")
+                except (OSError, ValueError):
+                    pass
+            diagnostics.record(self.operation, provider, error, self.operation_start)
             self.status.setText("請檢查連線及快取" if quiet else "操作失敗")
             if not quiet:
-                QMessageBox.warning(self, "RideDrive", str(error)[-650:])
+                detail = (
+                    "操作逾時，請確認網絡及連線設定。"
+                    if isinstance(error, subprocess.TimeoutExpired)
+                    else str(error)[-650:]
+                )
+                if "invalid_grant" in detail.lower():
+                    detail = "授權已失效，請到「編輯連線」重新授權。"
+                QMessageBox.warning(
+                    self, "RideDrive", detail + "\n\n可從左側「錯誤日誌」複製診斷摘要。"
+                )
         else:
             callback(result)
         if not quiet and not self.busy:
@@ -578,10 +656,15 @@ class Window(QWidget):
             args = dlg.values
             del dlg.values
             dlg.password.clear()
+            if args[1] in ("drive", "onedrive", "dropbox"):
+                dlg.deleteLater()
+                self.authorize(args[0], args[1])
+                return
             self.task(
                 lambda: create(*args),
                 lambda _: self.reload(args[0]),
-                "正在新增連線，雲端服務請在瀏覽器完成授權…",
+                "正在新增連線…",
+                provider=args[1],
             )
         dlg.deleteLater()
 
@@ -628,6 +711,7 @@ class Window(QWidget):
                 self.letter.currentData() if WIN else "",
             )
         except (ValueError, OSError) as e:
+            diagnostics.record("mount", "app", e, time.monotonic())
             self.restore_window()
             return QMessageBox.warning(self, "RideDrive", str(e))
 
@@ -643,6 +727,7 @@ class Window(QWidget):
             return
         dead = [key for key, m in self.active.items() if m.proc.poll() is not None]
         if dead:
+            diagnostics.record("status", "app", "連線中斷", time.monotonic())
             for key in dead:
                 self.active.pop(key)
             self.update_controls()

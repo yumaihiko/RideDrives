@@ -49,6 +49,8 @@ def fetch():
 
 if __name__ == "__main__":
     fetch()
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        run(sys.executable, "test_login.py")
     run(sys.executable, "test_cache.py")
     run(sys.executable, "test_ui.py")
     if not (win or mac):

@@ -152,3 +152,27 @@ with (
     else:
         raise AssertionError("Silently switched path")
     assert "--sftp-shell-type" in probe.call_args.args
+
+import time
+
+import diagnostics
+from authorization import LINK
+
+assert LINK.search(b"http://127.0.0.1:53682/auth?state=test_key-1\n")
+assert not LINK.search(b"https://example.org/auth?state=test_key-1\n")
+with (
+    tempfile.TemporaryDirectory() as tmp,
+    patch.object(diagnostics, "FILE", Path(tmp) / "test.log"),
+):
+    diagnostics.record(
+        "callback",
+        "drive",
+        "http://127.0.0.1:53682/?code=sensitive-value invalid_grant",
+        time.monotonic(),
+    )
+    summary = diagnostics.read()
+    assert (
+        "OAUTH_EXPIRED" in summary
+        and "sensitive-value" not in summary
+        and "127.0.0.1" not in summary
+    )
